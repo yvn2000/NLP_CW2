@@ -122,23 +122,37 @@ class CausalSelfAttention(nn.Module):
         """
         B, T, C = x.size()
         ### Your code here (~8-15 lines) ###
-        raise NotImplementedError("Implement the forward method in CausalSelfAttention in model.py")
+
+        # Coded with help from GenAI tools
+
         # Step 1: Calculate query, key, values for all heads
         # (B, nh, T, hs)
+        hs = C // self.n_head
+        q = self.query(x).view(B, T, self.n_head, hs).transpose(1, 2)
+        k = self.key(x).view(B, T, self.n_head, hs).transpose(1, 2)
+        v = self.value(x).view(B, T, self.n_head, hs).transpose(1, 2)
       
         # Step 2: Compute attention scores
         # Self-attend: (B, nh, T, hs) x (B, nh, hs, T) -> (B, nh, T, T)
+        att = (q @ k.transpose(-2, -1)) / math.sqrt(hs)
 
         # Step 3: Masking out the future tokens (causal) and softmax
+        att = att.masked_fill(self.mask[:, :, :T, :T] == 0, float("-inf"))
+        att = F.softmax(att, dim=-1)
+        attention = att if output_attentions else None
+        att = self.attn_drop(att)
 
         # Step 4: Compute the attention output
         # (B, nh, T, T) x (B, nh, T, hs) -> (B, nh, T, hs)
+        y = att @ v
 
         # Step 5: re-assemble all head outputs side by side
         # (B, T, nh, hs) -> (B, T, C)
+        y = y.transpose(1, 2).contiguous().view(B, T, C)
 
         # Step 6: output projection + dropout
-        ### End of your code ###
+        y = self.resid_drop(self.proj(y))
+        
         return GPTAttentionOutput(output=y, attentions=attention)
 
 
@@ -323,13 +337,31 @@ class GPT(nn.Module):
 
             if do_sample:
                 ### Your code here (~5-12 lines) ###
-                raise NotImplementedError("Implement sampling in the generate method in model.py (MSc students only)")
+
+                # Coded with help from GenAI
+
                 # 1. If top_k is not None, crop the logits to only the top k options
+                if top_k is not None:
+                    k = min(top_k, logits.size(-1))
+                    kth_best = torch.topk(logits, k).values[:, [-1]]
+                    logits = logits.masked_fill(logits < kth_best, float("-inf"))
+
 
                 # 2. If top_p is not None, crop the logits to only the top p options
+                if top_p is not None:
+                    sorted_logits, sorted_idx = torch.sort(logits, descending=True)
+                    cum_probs = torch.cumsum(F.softmax(sorted_logits, dim=-1), dim=-1)
+                    sorted_remove = cum_probs > top_p
+                    sorted_remove[:, 1:] = sorted_remove[:, :-1].clone()  # keep the token that crosses p
+                    sorted_remove[:, 0] = False                           # always keep the best token
+                    remove = sorted_remove.scatter(1, sorted_idx, sorted_remove)
+                    logits = logits.masked_fill(remove, float("-inf"))
 
                 # apply softmax to convert logits to (normalized) probabilities
                 # sample from the distribution using the re-normalized probabilities
+                probs = F.softmax(logits, dim=-1)
+                predicted_id = torch.multinomial(probs, num_samples=1)
+                input_ids = torch.cat((input_ids, predicted_id), dim=1)
 
                 # append sampled index to the running sequence and continue
                 ### End of your code ###
